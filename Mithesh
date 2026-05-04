@@ -1,0 +1,792 @@
+# Mithesh Notebook
+
+Project: PutterIQ  
+Owner scope recorded here: Flutter app frontend, app backend, and BLE-facing interfaces/integration work  
+
+---
+
+## 2026-02-02
+**Objective**  
+Start my individual design notebook and define my ownership boundaries so I could move quickly without waiting for the full team stack to stabilize.
+
+**Record of work**
+- Began planning my portion of the project around the mobile application and the communication boundary between the putter system and the app.
+- Identified that the safest way to avoid schedule risk was to treat the rest of the system as external producers of data and design my software around well-defined interfaces.
+- Decided early that I would own:
+  - Flutter frontend
+  - app backend/state management
+  - local persistence
+  - BLE contracts and message handling from the app side
+- Wrote down a working assumption that the putter subsystem would eventually produce time-stamped stroke packets containing IMU data, impact timing, and piezo/contact information.
+- Also wrote down a second working assumption that a camera-side subsystem would eventually produce higher-level ball-roll outputs rather than raw image frames for the app.
+- I did not know the final transmitted field layout yet, but I thought it was still better to start from a reasonable assumption and revise later than to wait.
+
+**Notes**
+- Key idea for reducing uncertainty: build against a provisional packet contract now and revise later instead of waiting for hardware to be finalized.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-04
+**Objective**  
+Turn the initial system assumptions into a software architecture that could survive changing hardware details.
+
+**Record of work**
+- Sketched the app as four layers:
+  1. BLE transport
+  2. packet decode/reassembly
+  3. stroke-processing/backend logic
+  4. UI and persistence
+- Decided to isolate BLE from the rest of the app with a transport abstraction so I could swap between real BLE and a mock source.
+- Decided to keep the packet decoder separate from the signal-processing code so raw payload changes would not force UI rewrites.
+- Planned for local storage from the start because the course documentation emphasized reproducibility, testing history, and records of progress.
+- Made a note that the app should preserve raw packet bytes, not only derived metrics, so the processing pipeline could be refined later without losing earlier data.
+- I was still undecided here on whether the app really needed cloud support for the first usable version or whether that was me thinking too far ahead.
+
+**Design rationale**
+- The key app-side risk was unstable upstream data. Preserving raw bytes and clean boundaries would let me iterate without blocking on the exact final firmware implementation.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-06
+**Objective**  
+Research likely stroke data formats and define an initial raw packet structure.
+
+**Record of work**
+- Read up on common embedded telemetry layouts for IMU pipelines: fixed-size headers plus packed sensor streams.
+- Chose a compact packet design with:
+  - packet id
+  - session id
+  - capture start time
+  - impact offset
+  - sample rates
+  - channel counts
+  - encoding identifiers
+  - packed IMU and piezo sample arrays
+- Planned around 16-bit encoded sensor values to keep BLE payload sizes manageable.
+- Chose separate scaling factors for:
+  - accelerometer
+  - gyroscope
+  - quaternion components
+- Noted that the app would need to handle both complete payload decode and fragmented delivery over BLE.
+- The hopeful assumption was that if upstream field ordering changed later, I could keep the fallout isolated to the parser and codec.
+
+**Research notes**
+- BLE notification payload size is limited in practice, so fragmentation was not optional.
+- The raw packet needed enough metadata that the app could process strokes even if the hardware side changed its internal buffering strategy.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-09
+**Objective**  
+Prepare for proposal week by turning the software concept into something I could defend as feasible.
+
+**Record of work**
+- Outlined the software deliverables for the proposal:
+  - live BLE connection to the putter
+  - packet ingestion and parsing
+  - derived putting metrics
+  - persistent session history
+  - readable interface for latest stroke and trends
+- Documented my app-side assumption that the rest of the team would expose one BLE service with one notify channel and one command/write channel.
+- Started rough planning for a camera-derived result object that would be linked to a stroke later, without requiring the app to understand image processing internals.
+
+**TA meeting, 4:30 PM**
+- Discussed the risk of waiting on hardware before building software.
+- I explained that I was proceeding with a mockable BLE contract and a staged integration plan.
+- Main takeaway: keep the interfaces simple and testable, and be prepared to justify the packet format during design review.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-11
+**Objective**  
+Set up the Flutter project structure so backend work and UI work could proceed together.
+
+**Record of work**
+- Created the main Flutter application scaffold and started organizing the project into:
+  - `lib/services`
+  - `lib/models`
+  - `lib/data`
+- Planned for a controller layer to coordinate connection state, packet handling, and persistence.
+- Decided against burying business logic in widgets. Kept the UI dependent on streams/state rather than low-level packet code.
+- Chose a session-oriented model because the course deliverables and eventual demo flow both center around practice sessions rather than isolated packets.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-12
+**Objective**  
+Define the BLE contract and communication assumptions concretely.
+
+**Record of work**
+- Drafted the app-side BLE constants:
+  - device name
+  - service UUID
+  - notify characteristic UUID
+  - write characteristic UUID
+- Defined command semantics for:
+  - attach session
+  - clear session
+  - latency ping
+- Set a preferred MTU target and formalized a fragment header containing:
+  - magic value
+  - protocol version
+  - message type
+  - stroke id
+  - fragment index/count
+  - payload length
+  - CRC
+- This was one of the most important early decisions because it let me work as though the firmware already existed.
+- It felt a little strange defining a contract before the final device data existed, but it was the only way to keep my side moving.
+
+**TA meeting, 4:30 PM**
+- Reviewed whether the command path and notify path were enough for the app-side ownership scope.
+- Confirmed that the app should tolerate fragmented and out-of-order delivery.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-14
+**Objective**  
+Implement packet codec logic and prove the contract was internally consistent.
+
+**Record of work**
+- Implemented encode/decode logic for fragment headers and raw stroke packets.
+- Added CRC-16 checking to catch corrupted fragments before any downstream processing.
+- Added scaling rules so raw `int16` values could be converted into app-usable floating-point IMU values.
+- Verified that the same codec could also be used in reverse for test fixtures, which was useful because I could generate mock packets without hardware.
+
+**Technical notes**
+- Keeping one codec for both encode and decode reduced the chance that my tests would drift away from the app’s real parsing logic.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-16
+**Objective**  
+Design the app’s persistent data model before the UI became too dependent on temporary in-memory state.
+
+**Record of work**
+- Chose local SQLite persistence through Drift so I could keep:
+  - practice sessions
+  - stored strokes
+  - sync metadata
+  - timestamps for packet lifecycle events
+- Decided to store both raw packet bytes and derived metrics in the database.
+- Added unique/deduplication thinking around `(wireSessionId, packetId)` so reconnects or repeated packets would not duplicate records.
+- Planned for rendered and synced timestamps to support later demo metrics and pipeline timing analysis.
+- In parallel, outlined the cloud-side shape for users, sessions, and stroke records so the same session history could eventually persist beyond a single app launch.
+- At this stage I was still thinking “local plus cloud” because that looked like the nicest complete architecture on paper.
+
+**Reasoning**
+- This matched the notebook requirement mentality: preserve enough evidence that prior work can be revisited and explained.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-18
+**Objective**  
+Build a mock transport and fixture generator so progress would not depend on hardware readiness.
+
+**Record of work**
+- Implemented a mock BLE path that could emit stroke notifications on a timer.
+- Added fixture generation for:
+  - valid packets
+  - out-of-order fragments
+  - duplicate fragments
+  - missing fragments
+  - malformed CRC
+  - malformed length
+- This was a major schedule-unblocking step. From this point on I could test the app-side pipeline without needing the physical putter.
+- This also stopped me from losing time guessing whether a problem was in my code or in missing hardware.
+
+**TA meeting, 4:30 PM**
+- Explained that I was validating the communication layer with synthetic inputs before real hardware existed.
+- We discussed how this would help with breadboard/demo deadlines because the app could already demonstrate realistic ingestion behavior.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-20
+**Objective**  
+Implement packet reassembly and input validation for fragmented BLE traffic.
+
+**Record of work**
+- Built a reassembler that buffers fragments per stroke id and reconstructs the payload once all fragments arrive.
+- Added timeout-based cleanup so incomplete fragment sets would not accumulate forever.
+- Added diagnostics for:
+  - duplicate fragment
+  - conflicting duplicate
+  - fragment count mismatch
+  - timeout
+- This work made the app more robust against exactly the sort of unstable link behavior I expected while the hardware side was still evolving.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-23
+**Objective**  
+Prepare the app-side software story for the design document checkpoint.
+
+**Record of work**
+- Wrote down the complete app-side data path:
+  - BLE notification
+  - fragment decode
+  - reassembly
+  - raw stroke parse
+  - metric processing
+  - database persistence
+  - stream-driven UI update
+- Organized the code so the software architecture could be explained clearly in the design document and design review.
+- Finalized the idea that the app should be able to run in a fully mocked mode and a real BLE mode with the same controller logic.
+- Explicitly documented the intended modular split for the app:
+  - BLE service layer
+  - parser/model layer
+  - repository layer
+  - UI/state layer
+- This matched the architecture direction later described in the progress report.
+- I was definitely erring on the side of over-structuring here because I expected the interfaces to shift at least once.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-02-26
+**Objective**  
+Research the signal-processing side enough to design a first-pass metric pipeline.
+
+**Record of work**
+- Reviewed the types of putting metrics that could be computed from IMU and impact signals without requiring the camera:
+  - tempo ratio
+  - timing markers
+  - impact timing
+  - face-angle change
+  - peak angular velocity
+  - peak acceleration
+  - setup stability
+  - smoothness
+- Chose to treat impact detection as a fusion problem rather than trusting only one source.
+- Planned to use:
+  - gyroscope thresholds for motion segmentation
+  - acceleration spikes for impact refinement
+  - piezo asymmetry for heel/center/toe classification
+- Spent a while here deciding which metrics were actually worth showing versus which ones were just easy to compute.
+
+**TA meeting, 4:30 PM**
+- Discussed how much signal analysis should live in the app versus on the hardware side.
+- I kept the app-side position that storing raw data would let me improve the software metrics later even if the first hardware packet only gave minimally processed information.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-01
+**Objective**  
+Finish the first backend loop from mock BLE input to stored stroke records.
+
+**Record of work**
+- Implemented the controller flow that receives notifications, decodes them, parses a raw stroke, computes metrics, and saves the result into the repository.
+- Added session creation and session end behavior tied to the app controller.
+- Added latest-stroke and active-session streams to support the initial UI.
+- Reconfirmed that the architecture could continue even if the final firmware field values changed, because the raw bytes were still preserved.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-03
+**Objective**  
+Prepare material for design review by making the backend design explainable and testable.
+
+**Record of work**
+- Cleaned up the abstractions around transport, parser, reassembler, repository, and processing.
+- Focused on making the app-side responsibilities easy to present:
+  - contract definition
+  - error handling
+  - local persistence
+  - mock-first development
+- Wrote down the practical argument for my design:
+  - hardware may change
+  - BLE may be unreliable
+  - analysis may evolve
+  - therefore preserve raw data and keep layers independent
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-05
+**Objective**  
+Strengthen the processing implementation before breadboard-demo period.
+
+**Record of work**
+- Added motion segmentation using gyroscope thresholds for:
+  - motion start
+  - transition to forward stroke
+  - follow-through end
+- Added acceleration-based impact search near the expected impact region.
+- Added piezo-window comparisons to classify likely impact location.
+- Started converting processed outputs into readable labels for the eventual UI.
+
+**TA meeting, 4:30 PM**
+- Discussed whether the metric outputs looked defensible even before final hardware tuning.
+- Main conclusion: it was acceptable to describe these as app-computed metrics that would be refined after real data collection.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-08
+**Objective**  
+Support the breadboard-demo stage by making the app usable even if upstream hardware was incomplete.
+
+**Record of work**
+- Continued using the mock BLE path as a fallback demonstration mode.
+- Improved robustness around reconnect/resume behavior so a session could survive app restarts and link interruptions.
+- Treated the mock path not as a throwaway demo, but as permanent infrastructure for testing and debugging.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-10
+**Objective**  
+Turn the stored data into an inspectable practice-session experience.
+
+**Record of work**
+- Added session and stroke models that could be displayed naturally in the app.
+- Designed the UI flow around:
+  - a dashboard
+  - a session page
+  - a trends page
+  - a settings/debug page
+- Built the first MVP-level application scaffold around those screens so I could exercise the flow using representative data before final embedded output was available.
+- Decided that each stored stroke should remain inspectable at a deeper level than a single summary card, because the project needed evidence of analysis and debugging, not just a polished final number.
+- The MVP still had a lot of placeholder behavior, but it finally looked like something I could show someone.
+
+**MVP note**
+- The app state at this stage is what eventually became the basis for the screenshot included in the individual progress report.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-12
+**Objective**  
+Build confidence in the packet pipeline with repeatable tests.
+
+**Record of work**
+- Wrote tests for:
+  - single-fragment parsing
+  - multi-fragment reassembly
+  - duplicate fragment handling
+  - out-of-order reassembly
+  - timeout on missing fragments
+  - malformed CRC rejection
+  - malformed length rejection
+- Also wrote persistence/controller tests for:
+  - session resume behavior
+  - dedupe behavior
+  - sync queue state transitions
+- This was a major maturity point for my portion of the project because it stopped being just an app concept and became a verifiable ingestion system.
+
+**TA meeting, 4:30 PM**
+- Reported that I had backend validation independent of hardware availability.
+- We discussed using these tests as evidence that the app-side architecture was stable even if upstream tuning continued.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-16 to 2026-03-20
+**Objective**  
+Use spring break to consolidate the software backend rather than continuously rewriting it.
+
+**Record of work**
+- Refactored code organization to keep the controller from becoming too UI-specific.
+- Revisited the packet structure and confirmed that the original assumption of metadata plus flattened sample arrays was still the right call.
+- Worked on chart-friendly time-series reconstruction from stored raw data so the app could visualize the same stroke later without needing to keep transient runtime state.
+- Continued researching quaternion usage and gravity compensation to make speed/face-angle interpretation more defensible.
+
+**Research notes**
+- For app-side speed estimation I focused on:
+  - quaternion-based world-frame rotation when quaternion data is available
+  - a simpler fallback integration path when quaternion data is missing
+- I kept explicit quality flags so the app could surface when a metric should be treated cautiously.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-23
+**Objective**  
+Move from backend-only progress toward a stronger user-facing demo.
+
+**Record of work**
+- Improved the dashboard and session visualization around the metrics I already had.
+- Added summary cards, trend displays, and selected-stroke inspection to make the data useful during demos and debugging.
+- Started building mini charts directly from stored raw packets so I could inspect:
+  - gyro channels
+  - acceleration channels
+  - piezo traces
+  - orientation over time
+- This gave me a way to validate processing decisions against the underlying signals instead of trusting only summary outputs.
+- Continued structuring the session/stroke storage model so it would map naturally to a cloud session document with child stroke records later.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-26
+**Objective**  
+Prepare the state of my work for the individual progress report due the following week.
+
+**Record of work**
+- Reviewed what I had completed by this point:
+  - app architecture
+  - BLE contract
+  - codec and reassembly
+  - parser and controller
+  - local persistence
+  - mock transport
+  - app-computed stroke metrics
+  - session and trend UI
+- Checked that the software story through late March was internally consistent and could be documented clearly in the report.
+- Focused on the parts I personally owned rather than claiming unfinished hardware work.
+- Also made sure I was not overselling the cloud/database piece since some of it was more scaffolded than truly proven with live data.
+
+**TA meeting, 4:30 PM**
+- Discussed progress-report framing.
+- I kept the emphasis on the software platform I had already built and the fact that it was designed to absorb real hardware data later.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-03-30
+**Objective**  
+Finalize the narrative and evidence behind my individual progress report.
+
+**Record of work**
+- Consolidated what I had done up to this checkpoint into a coherent explanation:
+  - I built the app-side pipeline early using assumptions and mock data.
+  - I defined a packet structure and BLE contract before final hardware data was available.
+  - I implemented storage and metric generation so integration would be faster later.
+  - I used tests and mocks to reduce dependency on unfinished external pieces.
+- Verified that the report should describe my completed work as:
+  - application architecture
+  - working UI skeleton
+  - preliminary database structure
+  - mock-data development flow
+- Collected the current MVP app state for documentation, including the screenshot referenced in the report.
+- This date marks the point where my software work was already substantial and defensible on its own.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-02
+**Objective**  
+Record the state of my work at the individual progress report deadline.
+
+**Record of work**
+- By the April 2 report checkpoint, my owned portion of the project had progressed to:
+  - a working Flutter application structure
+  - a defined BLE contract and packet format
+  - mock and real transport interfaces
+  - fragmentation/reassembly logic
+  - raw stroke parsing structure
+  - persistent session/stroke storage
+  - preliminary cloud/session data infrastructure
+  - trend and inspection views
+  - test coverage for the communication pipeline
+- At this checkpoint, the app architecture, UI skeleton, local data path, and cloud-model direction were in place.
+- I had not yet finished processing the real raw data stream coming from the MCU. The intended plan at this point was still:
+  - MCU detects and buffers a full stroke window
+  - MCU transmits the raw stroke window after each putt
+  - phone application performs feature extraction and scoring on-device
+- The major unresolved dependency was therefore the final real raw packet integration, not the overall app/software architecture itself.
+
+**TA meeting, 4:30 PM**
+- Reviewed what was already complete for my software scope.
+- I noted that the app/backend side was in a good position for the progress demo once real BLE and external data producers were ready to connect.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-05
+**Objective**  
+Prepare for progress-demo use by making the app feel more like a complete product.
+
+**Record of work**
+- Improved how live state, latest stroke data, and session summaries appear in the app.
+- Added better labels and readability for derived metrics so the software could communicate results clearly to evaluators.
+- Continued separating display logic from processing logic so I could keep changing one without destabilizing the other.
+- Also revisited the latency budget from the app side and kept the store-first rule in mind:
+  - receive packet
+  - parse packet
+  - store locally
+  - enqueue sync
+  - render UI
+- Started to notice that the cloud/database path was becoming more annoying than helpful while I was trying to stabilize everything else.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-07
+**Objective**  
+Strengthen the BLE integration path now that upstream pieces were becoming more concrete.
+
+**Record of work**
+- Added controller behavior for:
+  - connection-state updates
+  - session attach/clear commands
+  - BLE latency ping handling
+  - diagnostic messaging
+- Used these features both for user-facing status and for integration debugging.
+- Treated latency and state-notification support as useful app features, not just convenience debug hooks.
+- I also started asking myself whether keeping the broader database/cloud story alive was actually helping this phase of the project or just giving me one more thing to keep consistent.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-09
+**Objective**  
+Prepare the app to consume the second major upstream data source: ball-roll analysis, while also reevaluating persistence scope.
+
+**Record of work**
+- Refined my earlier assumption that the camera side should send condensed analysis results instead of raw imagery into the app.
+- Planned an app-side `BallStrokeAnalysis` model that could be attached to a stored stroke after the stroke packet itself was already saved.
+- This let the app tolerate delayed or asynchronous camera-derived results.
+- Designed the app so stroke data and ball-roll data could arrive separately and then be linked later.
+- At the same time, I looked more seriously at the practical cost of keeping local storage, cloud sync, evolving packet records, and delayed linked analysis all lined up cleanly.
+- Main issues showing up:
+  - the record shape was still moving
+  - linked camera results meant one stroke could be “partially complete” for a while
+  - cloud sync did not actually help me debug BLE or packet ingestion
+  - the final demo really needed reliable local session history more than cross-device persistence
+
+**TA meeting, 4:30 PM**
+- Discussed linking data from multiple subsystems without tightly coupling them.
+- I described the app-side strategy as “save first, enrich later,” which matched how my repository/controller already worked.
+
+**Storage note**
+- I also kept the design rule that local persistence should act as the in-session system of record, with cloud synchronization happening afterward so network conditions would not block feedback.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-11
+**Objective**  
+Figure out whether the original database/cloud direction was still worth carrying.
+
+**Record of work**
+- Spent time tracing what the database/cloud path was actually buying me right now versus what it was costing me in complexity.
+- Conclusion from testing and thinking through failure cases:
+  - local session history already covered the immediate golfer workflow
+  - cloud sync added state-management overhead that was not directly helping with the main deliverable
+  - schema changes were still likely because the linked ball-analysis flow was still settling
+  - for a live demo, network dependence was one more thing that could fail for the wrong reasons
+- I started leaning toward dropping the broader database/cloud plan from the mainline app flow.
+
+**Notes**
+- This felt like a scope correction, not a panic move. I had enough built to make the tradeoff consciously.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-12
+**Objective**  
+Add more evidence-oriented visualizations for debugging and demos.
+
+**Record of work**
+- Extended the stroke inspection view to reconstruct chartable signal data from saved raw packets.
+- Added per-stroke charts for:
+  - face angle
+  - stroke speed
+  - gyro X/Y/Z
+  - yaw/pitch/roll
+  - accel X/Y/Z
+  - piezo channels
+- This work mattered because it turned the app into both a demo surface and a software-debugging instrument.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-14
+**Objective**  
+Stop drifting between two persistence strategies and make a call.
+
+**Record of work**
+- Decided to scrap the broader database/cloud direction for the final working path and stick to local session storage on the device itself.
+- Reasons for the pivot:
+  - local storage was enough for the project’s real practice-session use case
+  - it reduced integration risk late in the semester
+  - it simplified handling of delayed ball-analysis linking
+  - it removed network dependence from the core user flow
+  - it let me spend time on app reliability and integration instead of storage bookkeeping
+- I did not consider the earlier database/cloud work wasted. It still helped me think through record structure, dedupe, and session organization, but it was no longer worth keeping as a first-class requirement.
+
+**TA meeting, 4:30 PM**
+- Talked through the de-scope decision.
+- I explained that narrowing to local-only session storage was the more reliable engineering choice for where the project actually was at that point.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-16
+**Objective**  
+Integrate the live ball-data stream coming from the external camera-analysis path.
+
+**Record of work**
+- Connected the app to a second BLE-facing data service for ball metrics.
+- Added parsing for compact ball-analysis payloads containing:
+  - path drift
+  - RMS lateral deviation
+  - wobble
+  - frame count
+  - FPS
+- Added a time-series path for lateral and forward-position samples.
+- Built the app-side link between a forward-stroke trigger and a later ball-analysis result so the latest camera outcome could be attached to the correct stored stroke.
+- The local-only storage decision helped here because I no longer had to keep worrying about keeping a richer cloud sync story perfectly aligned with a still-moving linked-record model.
+
+**TA meeting, 4:30 PM**
+- Discussed integration risks with asynchronous data arrival.
+- I explained the queue-based linking approach I used in the controller to pair incoming ball analysis with the corresponding stroke record.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-20
+**Objective**  
+Support mock-demo week by completing the cross-subsystem app integration.
+
+**Record of work**
+- This was one of the larger work days.
+- Integrated the app with the final external pieces I did not own by using the interfaces I had planned around from the beginning.
+- Because I had already built around assumptions and abstraction boundaries, integration mainly required mapping real incoming values into the app models rather than redesigning the entire app.
+- Verified the combined flow:
+  - BLE stroke event arrives
+  - stroke packet is reassembled and parsed
+  - app computes metrics and stores the stroke
+  - external ball-analysis result arrives later
+  - app links the ball analysis to the stored stroke
+  - UI updates to show both stroke and roll data
+
+**Integration note**
+- This is the first point in the notebook where I intentionally depend on the other team components, and the integration succeeded largely because I had preserved clean interfaces earlier.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-23
+**Objective**  
+Polish app behavior and reduce demo risk.
+
+**Record of work**
+- Refined the settings/debug surface to expose:
+  - transport mode
+  - BLE connection state
+  - sync state
+  - diagnostics
+  - ball-data debug messages
+- Verified that the app could still fall back to mock mode if live integration became unreliable during demo prep.
+- Continued tightening how session history and latest-stroke inspection worked so the demo flow would feel controlled rather than improvised.
+
+**TA meeting, 4:30 PM**
+- Reviewed mock-demo readiness.
+- I focused on whether the app could clearly communicate system state and gracefully degrade if a subsystem was temporarily unavailable.
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-27
+**Objective**  
+Final verification and narrative cleanup before the end of the project.
+
+**Record of work**
+- Re-checked the app-side ownership scope:
+  - frontend is complete
+  - backend/controller/local session persistence are complete
+  - BLE-facing app integration is complete
+- Re-ran mental and code-level checks on the main data paths and made sure the app was still consistent with the contracts I established earlier in the semester.
+- Reviewed the progression of the project and confirmed that the development history made sense:
+  - initial assumptions
+  - mock-first backend
+  - progressive UI buildout
+  - packet and processing validation
+  - post-report persistence pivot
+  - final integration with the other subsystems
+
+---
+
+Signature: Mithesh Ballae Ganesh
+
+## 2026-04-30
+**Objective**  
+Record final project state and what my work contributed to the completed system.
+
+**Record of work**
+- Completed my owned portion of the project:
+  - full Flutter frontend
+  - app backend/state coordination
+  - local session model and on-device session storage
+  - BLE contract definition and client-side handling
+  - packet reassembly and decode
+  - app-computed stroke metrics
+  - trend/history/session inspection workflows
+  - asynchronous linking of ball-analysis data into the app
+- The final stage of the project involved integrating my app with the other team-owned subsystems. I did not develop those subsystems in this notebook, but I used their outputs through the interfaces my app was already designed to accept.
+- The most successful design decision from my side was starting early with assumptions instead of waiting. Because I treated the external pieces as data providers and preserved clean boundaries, I was able to keep shipping software throughout the semester and then connect the final pieces late without a full rewrite.
+
+**Final reflection**
+- The app ended up serving two purposes:
+  - the user-facing demo surface
+  - the central software integration layer for the project
+- Building the packet contract, mock pipeline, and storage model early was the main reason the final integration phase stayed manageable.
+- One of the more important late-semester decisions was giving up the broader cloud/database direction and focusing on local session storage so the app could stay reliable and easier to reason about during final integration.
+
+---
+
+## References and Technical Notes Used During Development
+- Flutter documentation for application structure and state-driven UI organization
+- `flutter_reactive_ble` documentation for app-side BLE transport patterns
+- Drift/SQLite documentation for local structured persistence
+- CRC-16/CCITT references for fragment integrity checking
+- Quaternion-to-Euler conversion formulas for interpreting orientation data
+- Basic rigid-body motion and acceleration-integration concepts for app-side speed estimation
+- Putting-analysis heuristics used in sports instrumentation:
+  - tempo ratio
+  - impact timing
+  - face-angle change
+  - consistency/trend tracking
+
+## Summary of What This Notebook Covers
+- This notebook intentionally documents only my owned scope:
+  - app frontend
+  - app backend
+  - BLE/app integration responsibilities
+- Pure firmware sensing logic and pure camera-analysis implementation are not documented here except where their outputs were integrated into the app near the end of the project.
